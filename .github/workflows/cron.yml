@@ -1,0 +1,21 @@
+# Ruft alle 30 Minuten /api/cron auf (Kalender-Abos aktualisieren + Erinnerungen verschicken).
+# Benötigt zwei Repository-Secrets (Settings → Secrets and variables → Actions):
+#   APP_URL      z. B. https://keine-ausreden.vercel.app
+#   CRON_SECRET  derselbe Wert wie in Vercel
+name: Cron
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: /api/cron aufrufen
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then echo "Secrets fehlen – übersprungen"; exit 0; fi
+          curl -fsS -m 60 -H "Authorization: Bearer $CRON_SECRET" "$APP_URL/api/cron"

@@ -1,0 +1,257 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum Role {
+  ADMIN
+  MEMBER
+}
+
+enum Priority {
+  FLEXIBLE
+  SEMI
+  FIXED
+  NONE
+}
+
+enum EventSource {
+  MANUAL
+  ICS
+}
+
+enum Rsvp {
+  PENDING
+  YES
+  MAYBE
+  NO
+}
+
+enum MeetingStatus {
+  PLANNED
+  CANCELLED
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  passwordHash String
+  role         Role     @default(MEMBER)
+  blocked      Boolean  @default(false)
+  color        String   @default("#6366f1")
+  /// Grundzeiten: { "1": [["17:00","23:00"]], ..., "7": [...] } (1 = Montag)
+  availability Json?
+  /// Benachrichtigungs-Einstellungen: { meetings: true, polls: true, posts: true, comments: true, reminders: true }
+  notifyPrefs  Json?
+  createdAt    DateTime @default(now())
+
+  sessions        Session[]
+  events          Event[]
+  feeds           CalendarFeed[]
+  meetings        Meeting[]        @relation("MeetingOrganizer")
+  invites         MeetingInvite[]
+  polls           Poll[]
+  votes           PollVote[]
+  posts           Post[]
+  comments        Comment[]
+  pushSubs        PushSubscription[]
+  createdInvites  Invite[]         @relation("InviteCreator")
+  resetTokens     PasswordReset[]
+}
+
+model Session {
+  id        String   @id
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Invite {
+  id          String    @id @default(cuid())
+  token       String    @unique
+  role        Role      @default(MEMBER)
+  note        String?
+  maxUses     Int       @default(1)
+  uses        Int       @default(0)
+  expiresAt   DateTime?
+  revoked     Boolean   @default(false)
+  createdById String
+  createdBy   User      @relation("InviteCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  createdAt   DateTime  @default(now())
+}
+
+model PasswordReset {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  userId    String
+  expiresAt DateTime
+  used      Boolean  @default(false)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+}
+
+model CalendarFeed {
+  id           String    @id @default(cuid())
+  userId       String
+  name         String
+  url          String
+  ignoreAllDay Boolean   @default(false)
+  /// Prioritäten für ganze Serien: { [uid]: Priority }
+  seriesPriorities Json?
+  lastSyncedAt DateTime?
+  lastError    String?
+  createdAt    DateTime  @default(now())
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  events       Event[]
+
+  @@index([userId])
+}
+
+/// Ein Termin. Der Titel ist privat und wird ausschließlich der Besitzerin / dem Besitzer angezeigt.
+model Event {
+  id          String      @id @default(cuid())
+  userId      String
+  title       String
+  start       DateTime
+  end         DateTime
+  allDay      Boolean     @default(false)
+  priority    Priority    @default(NONE)
+  source      EventSource @default(MANUAL)
+  feedId      String?
+  /// Eindeutiger Schlüssel für importierte Termine (UID + Startzeit), damit die Priorität beim Sync erhalten bleibt
+  externalKey String?
+  /// Wiederholung für manuelle Termine: Anzahl Wochen zwischen Wiederholungen (null = einmalig)
+  repeatWeeks Int?
+  repeatUntil DateTime?
+  createdAt   DateTime    @default(now())
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  feed        CalendarFeed? @relation(fields: [feedId], references: [id], onDelete: Cascade)
+
+  @@unique([feedId, externalKey])
+  @@index([userId, start])
+}
+
+model Meeting {
+  id              String        @id @default(cuid())
+  title           String
+  description     String?
+  location        String?
+  organizerId     String
+  start           DateTime
+  end             DateTime
+  status          MeetingStatus @default(PLANNED)
+  reminderSentAt  DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  organizer       User          @relation("MeetingOrganizer", fields: [organizerId], references: [id], onDelete: Cascade)
+  invites         MeetingInvite[]
+
+  @@index([start])
+}
+
+model MeetingInvite {
+  id          String    @id @default(cuid())
+  meetingId   String
+  userId      String
+  response    Rsvp      @default(PENDING)
+  reason      String?
+  respondedAt DateTime?
+  meeting     Meeting   @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([meetingId, userId])
+  @@index([userId])
+}
+
+model Poll {
+  id             String       @id @default(cuid())
+  question       String
+  description    String?
+  multiple       Boolean      @default(false)
+  expiresAt      DateTime?
+  reminderSentAt DateTime?
+  authorId       String
+  createdAt      DateTime     @default(now())
+  author         User         @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  options        PollOption[]
+}
+
+model PollOption {
+  id     String     @id @default(cuid())
+  pollId String
+  label  String
+  order  Int        @default(0)
+  poll   Poll       @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  votes  PollVote[]
+}
+
+model PollVote {
+  id       String     @id @default(cuid())
+  optionId String
+  userId   String
+  option   PollOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+  user     User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([optionId, userId])
+}
+
+model Post {
+  id        String   @id @default(cuid())
+  title     String
+  body      String
+  pinned    Boolean  @default(false)
+  authorId  String
+  createdAt DateTime @default(now())
+  author    User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+}
+
+/// Kommentare an Treffen, Umfragen und Infos (targetType: "meeting" | "poll" | "post")
+model Comment {
+  id         String   @id @default(cuid())
+  targetType String
+  targetId   String
+  body       String
+  authorId   String
+  createdAt  DateTime @default(now())
+  author     User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([targetType, targetId])
+}
+
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// Globale App-Einstellungen (genau eine Zeile mit id = "app")
+model Setting {
+  id               String   @id @default("app")
+  appName          String   @default("Keine Ausreden")
+  /// Kürzeste Lücke (Minuten), die als freie Zeit vorgeschlagen wird
+  minSlotMinutes   Int      @default(60)
+  /// Raster für Vorschläge in Minuten
+  gridMinutes      Int      @default(30)
+  /// Tageszeitfenster für Vorschläge ("HH:MM")
+  dayStart         String   @default("08:00")
+  dayEnd           String   @default("24:00")
+  /// An/aus-Schalter für Funktionen: { [featureKey]: boolean }
+  features         Json?
+  logoData         Bytes?
+  logoMime         String?
+  logoPreset       String?  @default("bubble")
+  updatedAt        DateTime @updatedAt
+}
